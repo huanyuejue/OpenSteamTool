@@ -75,6 +75,7 @@ void OnHandshake(CPipeClient* pipe) {
     ctx.process = processKey;
     ctx.appId = appId;
     ctx.gameProcess = snapshot.likelyGameProcess;
+    ctx.inSteamLibrary = snapshot.inSteamLibrary;
     ctx.trackedApp = trackedApp;
     ctx.owned = trackedApp && LuaConfig::IsOwned(appId);
 

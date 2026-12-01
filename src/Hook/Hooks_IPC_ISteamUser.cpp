@@ -48,10 +48,16 @@ namespace {
         AppTicket::AppTicketSource ticketSource;
         if (PipeManager::DenuvoAuth::IsAuthorizedPipe(pipe)) {
             ticketSource = AppTicket::AppTicketSource::CredentialStoreOnly;
-        } else {
+        } else if (PipeManager::DenuvoAuth::IsGamePipe(pipe)) {
+            // 窗口外的真游戏：D 加密这时看的是另一套校验，给伪造票。
             LOG_IPC_DEBUG("IClientUser::GetAppOwnershipTicketExtendedData: AppId={} not in authorization window, only forge available", appId);
             ticketSource = AppTicket::AppTicketSource::ForgeOnly;
-        }        
+        } else {
+            // 不是装在这个 Steam 库里的游戏进程，多半是外部工具在提取票据。
+            // 这类调用必须拿到 Steam 原生签发的票，伪造票会把它污染成假的。
+            LOG_IPC_DEBUG("IClientUser::GetAppOwnershipTicketExtendedData: AppId={} external caller, keep native ticket", appId);
+            return;
+        }
         if (!AppTicket::GetAppOwnershipTicket(appId, ticket, ticketSource)) return;
 
         if (ticket.data.size() > static_cast<size_t>(req.cbMaxTicket())) {

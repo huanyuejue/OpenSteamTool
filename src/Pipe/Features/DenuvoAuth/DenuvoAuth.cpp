@@ -151,6 +151,9 @@ namespace {
     // All access runs on the single Steam IPC thread, so these need no lock.
     std::unordered_map<ProcessKey, ProcessAuth, ProcessKeyHash> g_processAuth;
     std::unordered_map<PipeKey, ProcessKey, PipeKeyHash> g_pipeProcess;
+    // 这条管道背后的进程是不是装在该 Steam 库里的真游戏。
+    // 外部工具也会设 SteamAppId 环境变量，单看环境分不出来，要靠路径。
+    std::unordered_map<PipeKey, bool, PipeKeyHash> g_gamePipes;
 
     ProcessAuth* FindAuthForPipe(const PipeKey& pipeKey) {
         const auto pipeIt = g_pipeProcess.find(pipeKey);
@@ -192,9 +195,20 @@ void Apply(const PipeContext& ctx) {
 
     ProcessAuth& auth = g_processAuth[ctx.process];
     g_pipeProcess[pipeKey] = ctx.process;
+    g_gamePipes[pipeKey] = ctx.inSteamLibrary;
 
     EnsureScanned(auth, ctx.process, ctx.appId);
     auth.OnHandshake(ctx, pipeKey);
+}
+
+bool IsGamePipe(const CPipeClient* pipe) {
+    if (!pipe) return false;
+
+    const PipeKey pipeKey = MakePipeKey(pipe);
+    if (!pipeKey.IsValid()) return false;
+
+    const auto it = g_gamePipes.find(pipeKey);
+    return it != g_gamePipes.end() && it->second;
 }
 
 bool IsAuthorizedPipe(const CPipeClient* pipe) {

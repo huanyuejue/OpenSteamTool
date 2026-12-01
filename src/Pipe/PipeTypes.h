@@ -74,6 +74,8 @@ namespace PipeManager {
         bool gameProcess = false;
         bool trackedApp = false;
         bool owned = false;
+        // 可执行文件是否装在 Steam 库目录下，用来把真游戏和外部工具区分开。
+        bool inSteamLibrary = false;
     };
 
 } // namespace PipeManager

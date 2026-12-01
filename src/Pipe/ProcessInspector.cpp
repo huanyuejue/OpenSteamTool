@@ -21,6 +21,15 @@ namespace {
         return value;
     }
 
+    // 可执行文件是否装在 Steam 库目录下。库目录的固定形状是
+    // 库根/steamapps/common/游戏/...，外部工具不会放在这里。
+    bool IsUnderSteamLibrary(const std::string& path) {
+        if (path.empty()) return false;
+        const std::string lowered = Lower(path);
+        return lowered.find("\\steamapps\\common\\") != std::string::npos ||
+               lowered.find("/steamapps/common/") != std::string::npos;
+    }
+
     std::string BaseNameFromPath(const std::string& path) {
         const size_t slash = path.find_last_of("\\/");
         if (slash == std::string::npos) return path;
@@ -85,6 +94,7 @@ ProcessSnapshot InspectProcess(PID_t pid) {
     snapshot.steamClientProcess = IsSteamProcessName(snapshot.imageName);
     snapshot.environment = ReadSteamEnvironment(pid);
     snapshot.likelyGameProcess = !snapshot.steamClientProcess && snapshot.environment.HasSteamAppEnvironment();
+    snapshot.inSteamLibrary = IsUnderSteamLibrary(snapshot.imagePath);
 
     LOG_PIPE_INFO("ProcessInspector: inspected {} elapsed_ms={:.3f}",
                     snapshot.DebugString(), timer.ElapsedMs());

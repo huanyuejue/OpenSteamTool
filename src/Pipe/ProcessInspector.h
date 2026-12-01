@@ -52,6 +52,10 @@ namespace ProcessInspector {
         std::string imageName;
         bool steamClientProcess = false;
         bool likelyGameProcess = false;
+        // 可执行文件是否落在 Steam 库目录下（库根/steamapps/common/游戏/...）。
+        // 外部工具为了调 steamclient 也会设 SteamAppId 之类的变量，光看环境
+        // 分不出它和真游戏；路径这一条它们满足不了。
+        bool inSteamLibrary = false;
         ProcessEnvironment environment;
 
         AppId_t ResolveAppId() const {
@@ -60,12 +64,13 @@ namespace ProcessInspector {
 
         std::string DebugString() const {
             return std::format(
-                "pid={} creation={} image={} steamClientProcess={} likelyGameProcess={} env=[{}]",
+                "pid={} creation={} image={} steamClientProcess={} likelyGameProcess={} inSteamLibrary={} env=[{}]",
                 pid,
                 std::format("{} filetime={}",OSTPlatform::Process::FormatCreationTime(creationTime),creationTime),
                 imageName.empty() ? "-" : imageName,
                 steamClientProcess,
                 likelyGameProcess,
+                inSteamLibrary,
                 environment.DebugString());
         }
     };
