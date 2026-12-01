@@ -355,6 +355,17 @@ namespace
                 }
             }
 
+            // 冷启动时 Steam 还没认这条许可，给 app 的 OwnershipFlags 是空的，
+            // 详情页于是显示成可购买。配置里有这个 AppId 就说明库里有它，
+            // 这里补上自有许可标志，界面才会显示成已拥有。
+            if ((static_cast<uint32>(pApp->OwnershipFlags) & k_EAppOwnershipFlags_OwnsLicense) == 0)
+            {
+                pApp->OwnershipFlags = static_cast<EAppOwnershipFlags>(
+                    static_cast<uint32>(pApp->OwnershipFlags) | k_EAppOwnershipFlags_OwnsLicense);
+                LOG_STEAMUI_DEBUG("FillInAppOverview: appId={} ownership flags patched to 0x{:X}",
+                                  pApp->nAppID, static_cast<uint32>(pApp->OwnershipFlags));
+            }
+
             uint32_t t = LuaConfig::GetPurchaseTime(pApp->nAppID);
             if (t)
             {

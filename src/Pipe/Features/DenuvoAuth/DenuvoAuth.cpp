@@ -105,7 +105,9 @@ namespace {
                 handshakeCount >= kEndDenuvoVerificationHandshake) {
                 stage = Stage::EndAuthorization;
                 LOG_PIPE_INFO("DenuvoAuth: authorization window ended {}", this->DebugString());
-                if(LuaConfig::IsOwned(authorizedAppId)){
+                // 配置里有这个 app 就把身份记下来。卡 IsOwned 会把家庭共享和假入库
+                // 的那批全排除掉，而它们恰恰是最需要这份身份去切号运行的。
+                if (LuaConfig::HasDepot(authorizedAppId)) {
                     WriteSteamIdOnEndAuthorization();
                 }
             }
@@ -121,21 +123,28 @@ namespace {
                 return;
             }
 
-            const std::optional<uint64> steamId = GetCurrentSteamIdForDenuvoAuth();
-            if (!steamId || *steamId == 0) {
-                LOG_PIPE_WARN("DenuvoAuth: end authorization no current SteamID source auth_appid={}",
-                               authorizedAppId);
-                return;
+            // 写下去的值下次启动会被当成伪装身份，所以要和这次验证实际用的身份一致，
+            // 也就是 GetSpoofSteamID 现在会返回的值。直接写当前登录账号会出事：
+            // 拿别人的票跑时两者不是一个人，写成登录账号会让下次启动身份和票对不上。
+            uint64_t steamId = AppTicket::GetSpoofSteamID(authorizedAppId);
+            if (steamId == 0) {
+                const std::optional<uint64> current = GetCurrentSteamIdForDenuvoAuth();
+                if (!current || *current == 0) {
+                    LOG_PIPE_WARN("DenuvoAuth: end authorization no current SteamID source auth_appid={}",
+                                   authorizedAppId);
+                    return;
+                }
+                steamId = *current;
             }
 
-            if (AppTicket::WriteSteamID(authorizedAppId, *steamId)) {
+            if (AppTicket::WriteSteamID(authorizedAppId, steamId)) {
                 LOG_PIPE_INFO("DenuvoAuth: persisted end-authorization SteamID auth_appid={} steamid={}",
-                              authorizedAppId, *steamId);
+                              authorizedAppId, steamId);
                 return;
             }
 
             LOG_PIPE_WARN("DenuvoAuth: failed to persist end-authorization SteamID auth_appid={} steamid={}",
-                          authorizedAppId, *steamId);
+                          authorizedAppId, steamId);
         }
     };
 

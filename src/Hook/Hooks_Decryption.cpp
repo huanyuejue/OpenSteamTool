@@ -32,6 +32,22 @@ namespace {
             }
             LOG_DECRYPTIONKEY_DEBUG("ConfigStore appticket '{}': ret={}", name, got);
 
+            // Steam 手里这张票可能属于另一个账号（正版号跑过之后留下的），
+            // 而 D 加密会拿票里的身份和当前会话账号比对，不一致就直接拒绝。
+            // 切号时靠注册表里记的身份运行，所以把票里的身份也改成同一个，
+            // 两边对得上才能过票主校验。
+            if (got > 0 && Key && KeySize >= static_cast<uint32>(got) &&
+                static_cast<uint32>(got) >= AppTicket::kAppTicketSteamIdOffset + sizeof(uint64_t)) {
+                uint64_t ticketSid = 0;
+                memcpy(&ticketSid, Key + AppTicket::kAppTicketSteamIdOffset, sizeof(ticketSid));
+                const uint64_t wantedSid = AppTicket::GetSpoofSteamID(ticketAppId);
+                if (ticketSid != 0 && wantedSid != 0 && ticketSid != wantedSid) {
+                    memcpy(Key + AppTicket::kAppTicketSteamIdOffset, &wantedSid, sizeof(wantedSid));
+                    LOG_DECRYPTIONKEY_INFO("ConfigStore appticket '{}': rewritten sid {} -> {}",
+                                           name, ticketSid, wantedSid);
+                }
+            }
+
             if (got <= 0 && ticketAppId != 0 && Key && KeySize != 0 &&
                 LuaConfig::HasDepot(ticketAppId, false)) {
                 AppTicket::AppOwnershipTicket forged{};

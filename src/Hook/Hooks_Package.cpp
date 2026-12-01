@@ -28,13 +28,6 @@ namespace {
     std::unordered_map<AppId_t, AccountID_t> g_familySharedOwners;
     std::mutex g_familySharedOwnersMutex;
 
-    // 这个 AppId 有没有出借方记录。判定自购时要用：共享游戏的 bFamilyShared
-    // 在首轮就被清掉了，后面再查标记认不出来，只能靠这张表兜。
-    bool HasFamilySharedOwner(AppId_t appId) {
-        std::lock_guard<std::mutex> lock(g_familySharedOwnersMutex);
-        return g_familySharedOwners.find(appId) != g_familySharedOwners.end();
-    }
-
     bool  g_licenseInitialized = false;
     bool  g_licenseRefreshPending = false;
     // 回退自举一次性标志：看门狗线程置位，Steam IPC 线程消费（原子，跨线程）。
@@ -116,6 +109,13 @@ namespace {
                 pPkg->AppIdVec.m_Memory.m_pMemory[oldSize + i] = appIds[i];
             // Grow 只扩容量不改长度，回写长度保证注入的 AppId 对按长度遍历的逻辑可见
             pPkg->AppIdVec.m_Size = oldSize + numToAdd;
+
+            // 冷启动时库界面早就按「未拥有」画完了，注入完成不会让它自己重画，
+            // 用户看到的就是还能购买。这里把这批 id 排进界面队列，由主线程
+            // 的 RunFrame 逐个通知，省得靠切离线模式触发整库刷新。
+            for (AppId_t id : appIds) {
+                Hooks_SteamUI::QueueAddition(id);
+            }
         }
 
         g_licenseInitialized = true;
@@ -168,7 +168,6 @@ namespace {
         //   2. 判断某个 AppId 是不是家庭库里的共享游戏（lua 游戏也要记，
         //      上报时据此改写成替代 AppId，避免占用出借方名额）
         // 只认借用标记：清掉之后 SteamId32 会被 Steam 改写，拿它做判断不可信。
-        // 记录写下后不再改动——漏记会让共享修复整体失效，宁可留着多余的。
         if (pOwn && (pOwn->bFamilyShared || pOwn->bBorrowed) && pOwn->SteamId32 != 0) {
             bool recorded = false;
             {
@@ -185,29 +184,25 @@ namespace {
             }
         }
 
+        // 归属判定要用的源字段，只在判定不成立时打一条：
+        // 这个函数每次刷新会被调几千次，无条件打会把日志淹掉。
+        if (pOwn && !(pOwn->bOwnsLicense || pOwn->bLicensePermanent)) {
+            LOG_PACKAGE_DEBUG("Ownership fields: AppId={} result={} existInPkg={} steamId32={} "
+                              "familyShared={} borrowed={} ownsLicense={} licensePermanent={}",
+                              appId, result, pOwn->ExistInPackageNums, pOwn->SteamId32,
+                              pOwn->bFamilyShared, pOwn->bBorrowed,
+                              pOwn->bOwnsLicense, pOwn->bLicensePermanent);
+        }
+
         // 第二个参数传 true：已经标记为真拥有的 AppId 直接跳过，不再重复判定。
         if (pOwn && LuaConfig::HasDepot(appId, true)) {
-            // 真拥有的游戏写进 lua 通常是为了补 DLC，主游戏本身不该改走假入库：
-            // 那样会把 Steam 的许可判定覆盖掉，购买状态、成就、时长都会挂到假许可上。
-            //
-            // 判据要同时满足三条，缺一不可：
-            //   1. result：Steam 认这条许可（假入库的也认，所以单看它不够）
-            //   2. ExistInPackageNums > 1：真实包和假许可包同时覆盖
-            //   3. 没有出借方记录：共享游戏也会因为注入假包让这个值涨到 2，
-            //      而且它的 bFamilyShared 在首轮就被我们清掉了，光看标记认不出来。
-            //      g_familySharedOwners 里的记录在清标记之前就写下了，不会漏。
-            const bool borrowed = pOwn->bFamilyShared || pOwn->bBorrowed;
-            const bool knownShared = HasFamilySharedOwner(appId);
-            if (result && pOwn->ExistInPackageNums > 1 && !borrowed && !knownShared) {
-                LuaConfig::MarkOwned(appId);
-                pOwn->ReleaseState = EAppReleaseState::Released;
-                LOG_PACKAGE_INFO("FakeLicense: AppId={} 自己拥有，按正版处理", appId);
-                return result;
-            }
-
-            // 剩下的走假入库：家庭库里也有的游戏因此不会占用出借方名额。
-            // 借用相关的标记必须一并抹掉，否则 Steam 后续仍会按共享许可
-            // 追踪这条 AppId，占用和到期收回照旧发生。
+            // 统一走假入库分支。这里必须把 PackageId 指到注入包并把借用标记清干净，
+            // 不只是为了入库显示：Steam 看到「通过自己的包拿到许可」才会按正常流程
+            // 走登录校验，游戏启动时也才会去问 GetSteamID。少了这一步，D 加密
+            // 的游戏会在问身份之前就失败，伪装接不上。
+            // 家庭库里也有的游戏因此不会占用出借方名额。借用相关的标记
+            // 必须一并抹掉，否则 Steam 后续仍会按共享许可追踪这条 AppId，
+            // 占用和到期收回照旧发生。
             pOwn->PackageId          = kInjectedPackageId;
             pOwn->ReleaseState       = EAppReleaseState::Released;
             pOwn->bOwnsLicense       = true;
