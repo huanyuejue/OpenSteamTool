@@ -20,6 +20,7 @@
 #include <format>
 #include <future>
 #include <mutex>
+#include <string>
 #include <string_view>
 #include <unordered_map>
 #include <vector>
@@ -1029,14 +1030,19 @@ namespace Hooks_NetPacket_FamilySharing {
         if (!msg.ParseFromArray(pBody, cbBody)) return false;
 
         bool changed = false;
+        std::string removed;
         for (int i = msg.stop_apps_size() - 1; i >= 0; --i) {
+            if (!msg.stop_apps(i).has_app_id()) continue;
             const uint32_t appId = msg.stop_apps(i).app_id();
+            bool matched = false;
             for (uint32_t target : settings.appIds) {
-                if (target != appId) continue;
-                msg.mutable_stop_apps()->DeleteSubrange(i, 1);
-                changed = true;
-                break;
+                if (target == appId) { matched = true; break; }
             }
+            if (!matched) continue;
+            if (!removed.empty()) removed += ", ";
+            removed += std::to_string(appId);
+            msg.mutable_stop_apps()->DeleteSubrange(i, 1);
+            changed = true;
         }
         if (!changed) return false;
 
@@ -1049,8 +1055,8 @@ namespace Hooks_NetPacket_FamilySharing {
             return false;
         }
         g_cbNewBody = static_cast<uint32>(msg.ByteSizeLong());
-        LOG_NETPACKET_INFO("FamilySharing: StopPlaying filtered, {} entries left",
-                           msg.stop_apps_size());
+        LOG_NETPACKET_INFO("FamilySharing: StopPlaying filtered [{}], {} entries left",
+                           removed, msg.stop_apps_size());
         return true;
     }
 
@@ -1067,7 +1073,9 @@ namespace Hooks_NetPacket_FamilySharing {
         if (!notify.ParseFromArray(pBody, cbBody)) return false;
 
         bool changed = false;
+        std::string cleared;
         for (auto& app : *notify.mutable_running_apps()) {
+            if (!app.has_appid()) continue;
             const uint32_t appId = app.appid();
             bool target = false;
             for (uint32_t id : settings.appIds) {
@@ -1075,6 +1083,8 @@ namespace Hooks_NetPacket_FamilySharing {
             }
             if (!target) continue;
             if (!app.is_locked() && app.playing_members_size() == 0) continue;
+            if (!cleared.empty()) cleared += ", ";
+            cleared += std::to_string(appId);
             app.set_is_locked(false);
             app.clear_playing_members();
             changed = true;
@@ -1087,7 +1097,7 @@ namespace Hooks_NetPacket_FamilySharing {
             return false;
         }
         g_cbNewBody = static_cast<uint32>(notify.ByteSizeLong());
-        LOG_NETPACKET_INFO("FamilySharing: NotifyRunningApps cleared lock for configured apps");
+        LOG_NETPACKET_INFO("FamilySharing: NotifyRunningApps cleared lock [{}]", cleared);
         return true;
     }
 
@@ -1673,6 +1683,7 @@ namespace Hooks_NetPacket_OnlineFix {
         if (!msg.ParseFromArray(pBody, cbBody)) return false;
 
         const int before = msg.games_played_size();
+        std::string removed;
         bool changed = false;
         for (int i = msg.games_played_size() - 1; i >= 0; --i) {
             const auto& game = msg.games_played(i);
@@ -1681,12 +1692,15 @@ namespace Hooks_NetPacket_OnlineFix {
             // 快捷方式的低位碰巧相同不能算进来。
             if (!game.has_game_id() || (id >> 24) != 0) continue;
             const uint32_t appId = static_cast<uint32_t>(id);
+            bool matched = false;
             for (uint32_t target : settings.appIds) {
-                if (target != appId) continue;
-                msg.mutable_games_played()->DeleteSubrange(i, 1);
-                changed = true;
-                break;
+                if (target == appId) { matched = true; break; }
             }
+            if (!matched) continue;
+            if (!removed.empty()) removed += ", ";
+            removed += std::to_string(appId);
+            msg.mutable_games_played()->DeleteSubrange(i, 1);
+            changed = true;
         }
         if (!changed) return false;
 
@@ -1697,8 +1711,8 @@ namespace Hooks_NetPacket_OnlineFix {
         }
 
         g_cbSendNewBody = static_cast<uint32>(size);
-        LOG_NETPACKET_INFO("FamilyShare: {} games_played {} -> {}", where, before,
-                           msg.games_played_size());
+        LOG_NETPACKET_INFO("FamilyShare: {} games_played {} -> {} removed [{}]", where, before,
+                           msg.games_played_size(), removed);
         return true;
     }
 
@@ -2053,8 +2067,8 @@ namespace {
             if (Hooks_NetPacket_OnlineFix::HandleSend(pBody, cbBody, pHdr, cbHdr)) {
                 g_NeedReplaceSend = true;
             }
-            // 排名第二的过滤：改写之后的内容如果再命中家庭共享名单，还要摘掉。
-            // 两个开关互不影响，播报改写没开时这边照样能单独生效。
+            // 家庭共享过滤读的是上一段的结果：播报改写改过就用新内容，没改就用原文。
+            // 两个开关互不影响，播报改写关着时这边照样单独生效。
             if (Hooks_NetPacket_OnlineFix::FilterFamilyShare(
                     g_NeedReplaceSend ? g_SendNewBody : pBody,
                     g_NeedReplaceSend ? g_cbSendNewBody : cbBody, "send")) {
