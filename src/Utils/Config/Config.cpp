@@ -23,6 +23,7 @@ namespace {
         std::string remoteOrder = "gh-proxy-first";
         bool statsEnableApi = true;
         std::string presenceDisplay = "spacewar";
+        FamilyShareSettings familyShare;
         InjectionSettings injection;
         CloudSettings cloud;
     };
@@ -68,6 +69,8 @@ namespace {
         remoteOrder            = snapshot.remoteOrder;
         statsEnableApi         = snapshot.statsEnableApi;
         presenceDisplay        = snapshot.presenceDisplay;
+        familyShareEnabled     = snapshot.familyShare.enabled;
+        familyShareAppIds      = snapshot.familyShare.appIds;
         injectEnabled          = snapshot.injection.enabled;
         injectLibraryX86       = snapshot.injection.libraryX86;
         injectLibraryX64       = snapshot.injection.libraryX64;
@@ -196,6 +199,24 @@ namespace {
                 }
             }
 
+            // [family_share]
+            if (auto family = tbl["family_share"].as_table()) {
+                if (auto val = (*family)["enabled"].value<bool>()) {
+                    snapshot.familyShare.enabled = *val;
+                }
+                snapshot.familyShare.appIds.clear();
+                if (auto arr = (*family)["appids"].as_array()) {
+                    for (auto&& node : *arr) {
+                        const auto id = node.value<int64_t>();
+                        if (!id || *id <= 0 || *id > 0xFFFFFF || *id == 480) {
+                            LOG_WARN("Ignoring family_share appid outside the plain AppID range");
+                            continue;
+                        }
+                        snapshot.familyShare.appIds.push_back(static_cast<uint32_t>(*id));
+                    }
+                }
+            }
+
             // [inject]
             if (auto inject = tbl["inject"].as_table()) {
                 if (auto val = (*inject)["enabled"].value<bool>())
@@ -296,6 +317,19 @@ namespace {
     bool GetStatsEnableApi() {
         std::lock_guard lock(g_mutex);
         return statsEnableApi;
+    }
+
+    bool GetFamilyShareEnabled() {
+        std::lock_guard lock(g_mutex);
+        return familyShareEnabled;
+    }
+
+    FamilyShareSettings GetFamilyShareSettings() {
+        std::lock_guard lock(g_mutex);
+        FamilyShareSettings settings;
+        settings.enabled = familyShareEnabled;
+        settings.appIds = familyShareAppIds;
+        return settings;
     }
 
     bool GetPresenceBroadcastEnabled() {
