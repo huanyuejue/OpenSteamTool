@@ -20,14 +20,6 @@ namespace {
     void* g_pCUser = nullptr;
     PackageInfo* g_pInjectedPackageInfo = nullptr;
 
-    // 家庭共享的出借方 accountid，按 AppId 记录。
-    // Steam 在 bFamilyShared 置位期间把 AppOwnership::SteamId32 填成出借人，
-    // 我这边把标记清掉之后，只有这个字段还能反查归属。上报游玩状态时要用它
-    // 把 owner 还原成真实出借方，否则服务器会认为是一个没有许可的账号在跑
-    // 共享游戏。
-    std::unordered_map<AppId_t, AccountID_t> g_familySharedOwners;
-    std::mutex g_familySharedOwnersMutex;
-
     bool  g_licenseInitialized = false;
     bool  g_licenseRefreshPending = false;
     // 回退自举一次性标志：看门狗线程置位，Steam IPC 线程消费（原子，跨线程）。
@@ -162,28 +154,6 @@ namespace {
             MarkLicenseAsChangedAndProcessUpdates();
         }
 
-        // 记下出借方归属。必须排在下面清标记之前：清完就再也认不出来了。
-        // 这张表有两个用途：
-        //   1. 非 lua 的共享游戏，上报时把 owner 还原成出借方，避免倒计时踢线
-        //   2. 判断某个 AppId 是不是家庭库里的共享游戏（lua 游戏也要记，
-        //      上报时据此改写成替代 AppId，避免占用出借方名额）
-        // 只认借用标记：清掉之后 SteamId32 会被 Steam 改写，拿它做判断不可信。
-        if (pOwn && (pOwn->bFamilyShared || pOwn->bBorrowed) && pOwn->SteamId32 != 0) {
-            bool recorded = false;
-            {
-                std::lock_guard<std::mutex> lock(g_familySharedOwnersMutex);
-                AccountID_t& slot = g_familySharedOwners[appId];
-                if (slot != pOwn->SteamId32) {
-                    slot = pOwn->SteamId32;
-                    recorded = true;
-                }
-            }
-            if (recorded) {
-                LOG_PACKAGE_INFO("FamilySharing: recorded lender {} for AppId={} (familyShared={} borrowed={})",
-                                 pOwn->SteamId32, appId, pOwn->bFamilyShared, pOwn->bBorrowed);
-            }
-        }
-
         // 归属判定要用的源字段，只在判定不成立时打一条：
         // 这个函数每次刷新会被调几千次，无条件打会把日志淹掉。
         if (pOwn && !(pOwn->bOwnsLicense || pOwn->bLicensePermanent)) {
@@ -274,12 +244,6 @@ namespace Hooks_Package {
 
     void RequestRequeryOnce() {
         g_forceRequeryOnce.store(true);
-    }
-
-    AccountID_t GetFamilySharedOwner(AppId_t appId) {
-        std::lock_guard<std::mutex> lock(g_familySharedOwnersMutex);
-        auto it = g_familySharedOwners.find(appId);
-        return it == g_familySharedOwners.end() ? 0 : it->second;
     }
 
     void NotifyLicenseChanged() {

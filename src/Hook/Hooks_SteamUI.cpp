@@ -332,9 +332,7 @@ namespace
         {
             // 所有者为空身份时，详情页会挂一条"来自家庭库"。假入库的游戏本来就没有
             // 归属，Steam 填的是 accountid 为 0 的占位值，这里补成当前登录账号。
-            // 真正从别人那借来的游戏不能碰：它们有出借方记录，界面就该显示共享来源。
-            if (pApp->SteamID.GetAccountID() == 0 &&
-                Hooks_Package::GetFamilySharedOwner(pApp->nAppID) == 0)
+            if (pApp->SteamID.GetAccountID() == 0)
             {
                 uint32_t selfAccount = g_selfAccountId.load(std::memory_order_relaxed);
                 if (selfAccount == 0)
