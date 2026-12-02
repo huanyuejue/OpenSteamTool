@@ -1543,12 +1543,13 @@ namespace Hooks_NetPacket_OnlineFix {
         // Rich Presence: rewrite topmost unowned game to use the first
         // available shortcut's game_id so the server broadcasts it as a
         // non-Steam game. Falls back to 480 if no shortcuts registered.
-        // 这一段排在家庭共享处理之前，优先级更高：用户开了好友播报就按播报走，
-        // 改完 480 之后后面的分支读到的是新值，自然不会再动它。
-        // 没开播报时这里整体跳过，家庭共享 + lua 才会落到专用分支改替代 id。
+        // 只对真正靠假许可跑起来的游戏改写。账号本来就有这份许可的（自己买的、
+        // 家庭库里借来的）要原样透传：它在 Steam 那边有完整记录，播报本来就能
+        // 正常显示，改写反而会让好友看到一个占位 id，而且客户端和服务器对不上。
         if (broadcast && !didBroadcastRewrite) {
             AppId_t trackedId = Hooks_NetPacket_RichPresence::g_PlayingAppId;
-            if (trackedId != 0 && trackedId != kOnlineFixAppId && msg.games_played_size() > 0) {
+            if (trackedId != 0 && trackedId != kOnlineFixAppId && msg.games_played_size() > 0 &&
+                !Hooks_Package::HadNativeLicense(trackedId)) {
                 std::string name = Hooks_Misc::GetGameNameByAppID(trackedId);
                 if (!name.empty()) {
                     auto* topGame = msg.mutable_games_played(msg.games_played_size() - 1);

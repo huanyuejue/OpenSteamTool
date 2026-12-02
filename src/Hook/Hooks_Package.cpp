@@ -257,6 +257,13 @@ namespace Hooks_Package {
     }
 
     void Uninstall() {
+        // 热重载后 hook 会重装，上一轮记下的原生许可要丢掉：
+        // 新的一轮里注入可能已经完成，Steam 的判定结果和启动时不是一回事，
+        // 留着旧值会让判定失真。
+        {
+            std::lock_guard<std::mutex> lock(g_nativeLicensedMutex);
+            g_nativeLicensed.clear();
+        }
         UNHOOK_BEGIN();
         UNINSTALL_HOOK_C(CheckAppOwnership);
         UNINSTALL_HOOK_C(DepotLicenseGate);

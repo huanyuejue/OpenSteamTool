@@ -135,25 +135,32 @@ namespace {
             // 就是本次会话刚签的那张。
             const std::vector<uint8_t> appTicket = Hooks_Decryption::GetCacheAppOwnershipTicket(appId);
             const std::vector<uint8_t> eTicket = AppTicket::GetEncryptedTicketFromCredentialStore(appId);
-            if (appTicket.empty() || eTicket.empty()) {
-                LOG_PIPE_WARN("DenuvoAuth: persist skipped, ticket missing appid={} appticket={} eticket={}",
-                              appId, appTicket.size(), eTicket.size());
+
+            // 所有权票必须够长才能读出身份，否则存下来的票和身份对不上，
+            // 下次切号反而会被带偏，这种情况宁可不写。
+            if (appTicket.size() < AppTicket::kAppTicketSteamIdOffset + sizeof(uint64_t)) {
+                LOG_PIPE_WARN("DenuvoAuth: persist skipped, appticket too short appid={} size={}",
+                              appId, appTicket.size());
                 return;
             }
 
             uint64_t steamId = 0;
-            if (appTicket.size() >= AppTicket::kAppTicketSteamIdOffset + sizeof(uint64_t)) {
-                memcpy(&steamId, appTicket.data() + AppTicket::kAppTicketSteamIdOffset, sizeof(steamId));
+            memcpy(&steamId, appTicket.data() + AppTicket::kAppTicketSteamIdOffset, sizeof(steamId));
+            if (steamId == 0) {
+                LOG_PIPE_WARN("DenuvoAuth: persist skipped, appticket has no owner appid={}", appId);
+                return;
             }
 
+            // 三样各自独立写入，失败的那项只影响下次切号能不能用，不会破坏现有数据。
+            // 全部成功才算完整存好，否则留下一条告警便于定位。
             const bool appOk = AppTicket::WriteAppOwnershipTicket(appId, appTicket);
-            const bool eOk = AppTicket::WriteEncryptedTicket(appId, eTicket);
-            const bool idOk = steamId != 0 && AppTicket::WriteSteamID(appId, steamId);
+            const bool idOk = AppTicket::WriteSteamID(appId, steamId);
+            const bool eOk = !eTicket.empty() && AppTicket::WriteEncryptedTicket(appId, eTicket);
 
             LOG_PIPE_INFO("DenuvoAuth: persisted authorization appid={} steamid={} appticket={}({}) "
                           "eticket={}({})",
                           appId, steamId, appTicket.size(), appOk, eTicket.size(), eOk);
-            if (!appOk || !eOk || !idOk) {
+            if (!appOk || !idOk || !eOk) {
                 LOG_PIPE_WARN("DenuvoAuth: persist incomplete appid={} app={} e={} id={}",
                               appId, appOk, eOk, idOk);
             }
