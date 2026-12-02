@@ -1016,6 +1016,81 @@ namespace Hooks_NetPacket_FamilySharing {
                            msg.has_seconds_left() ? msg.seconds_left() : -1, detail);
     }
 
+    // 停玩通知里如果点了名要停我们配置过的游戏，把那条指令摘掉。
+    // 服务端按自己的账本发这个通知，但游戏该不该停由本地决定，
+    // 不理会它就能让那局继续跑下去。
+    bool FilterStopPlaying(const uint8* pBody, uint32 cbBody)
+    {
+        if (!Config::GetFamilyShareEnabled()) return false;
+        const Config::FamilyShareSettings settings = Config::GetFamilyShareSettings();
+        if (settings.appIds.empty()) return false;
+
+        CMsgClientSharedLibraryStopPlaying msg;
+        if (!msg.ParseFromArray(pBody, cbBody)) return false;
+
+        bool changed = false;
+        for (int i = msg.stop_apps_size() - 1; i >= 0; --i) {
+            const uint32_t appId = msg.stop_apps(i).app_id();
+            for (uint32_t target : settings.appIds) {
+                if (target != appId) continue;
+                msg.mutable_stop_apps()->DeleteSubrange(i, 1);
+                changed = true;
+                break;
+            }
+        }
+        if (!changed) return false;
+
+        // 删空了要一并清掉倒计时，否则 Steam 还会按剩下的时间走停玩流程。
+        if (msg.stop_apps_size() == 0) msg.clear_seconds_left();
+
+        if (msg.ByteSizeLong() > kMaxBodySize ||
+            !msg.SerializeToArray(g_NewBody, kMaxBodySize)) {
+            LOG_NETPACKET_WARN("FamilySharing: failed to encode filtered StopPlaying");
+            return false;
+        }
+        g_cbNewBody = static_cast<uint32>(msg.ByteSizeLong());
+        LOG_NETPACKET_INFO("FamilySharing: StopPlaying filtered, {} entries left",
+                           msg.stop_apps_size());
+        return true;
+    }
+
+    // 运行状态通知里如果把我们配置过的游戏标成被别人占用，把占用信息清掉。
+    // 这条通知是服务器按共享账本推的，清掉之后本地就不会进入等待/被踢的流程，
+    // 两边同时跑也不会因此中断。
+    bool FilterRunningApps(const uint8* pBody, uint32 cbBody)
+    {
+        if (!Config::GetFamilyShareEnabled()) return false;
+        const Config::FamilyShareSettings settings = Config::GetFamilyShareSettings();
+        if (settings.appIds.empty()) return false;
+
+        CFamilyGroupsClient_NotifyRunningApps_Notification notify;
+        if (!notify.ParseFromArray(pBody, cbBody)) return false;
+
+        bool changed = false;
+        for (auto& app : *notify.mutable_running_apps()) {
+            const uint32_t appId = app.appid();
+            bool target = false;
+            for (uint32_t id : settings.appIds) {
+                if (id == appId) { target = true; break; }
+            }
+            if (!target) continue;
+            if (!app.is_locked() && app.playing_members_size() == 0) continue;
+            app.set_is_locked(false);
+            app.clear_playing_members();
+            changed = true;
+        }
+        if (!changed) return false;
+
+        if (notify.ByteSizeLong() > kMaxBodySize ||
+            !notify.SerializeToArray(g_NewBody, kMaxBodySize)) {
+            LOG_NETPACKET_WARN("FamilySharing: failed to encode filtered NotifyRunningApps");
+            return false;
+        }
+        g_cbNewBody = static_cast<uint32>(notify.ByteSizeLong());
+        LOG_NETPACKET_INFO("FamilySharing: NotifyRunningApps cleared lock for configured apps");
+        return true;
+    }
+
     // 运行列表只记录不修改，用于确认服务器对占用名额的判定。
     void LogRunningApps(const uint8* pBody, uint32 cbBody)
     {
@@ -1585,6 +1660,48 @@ namespace Hooks_NetPacket_OnlineFix {
         return true;
     }
 
+    // 把指定 AppId 从运行中列表里摘掉，让服务器认为当前没有在玩这些游戏。
+    // 共享冲突那条租约是服务器依据这份上报建的，不上报就不会建。
+    // 列表空了也要照发：整条报文丢掉的话，服务器那边会留着上一次的上报状态。
+    bool FilterFamilyShare(const uint8* pBody, uint32 cbBody, const char* where)
+    {
+        if (!Config::GetFamilyShareEnabled()) return false;
+        const Config::FamilyShareSettings settings = Config::GetFamilyShareSettings();
+        if (settings.appIds.empty()) return false;
+
+        CMsgClientGamesPlayed msg;
+        if (!msg.ParseFromArray(pBody, cbBody)) return false;
+
+        const int before = msg.games_played_size();
+        bool changed = false;
+        for (int i = msg.games_played_size() - 1; i >= 0; --i) {
+            const auto& game = msg.games_played(i);
+            const uint64_t id = game.game_id();
+            // CGameID 低位是 AppID，高位带类型；只处理普通 Steam 游戏，
+            // 快捷方式的低位碰巧相同不能算进来。
+            if (!game.has_game_id() || (id >> 24) != 0) continue;
+            const uint32_t appId = static_cast<uint32_t>(id);
+            for (uint32_t target : settings.appIds) {
+                if (target != appId) continue;
+                msg.mutable_games_played()->DeleteSubrange(i, 1);
+                changed = true;
+                break;
+            }
+        }
+        if (!changed) return false;
+
+        const uint64_t size = msg.ByteSizeLong();
+        if (size > kMaxBodySize || !msg.SerializeToArray(g_SendNewBody, kMaxBodySize)) {
+            LOG_NETPACKET_WARN("FamilyShare: failed to encode filtered body, keep original");
+            return false;
+        }
+
+        g_cbSendNewBody = static_cast<uint32>(size);
+        LOG_NETPACKET_INFO("FamilyShare: {} games_played {} -> {}", where, before,
+                           msg.games_played_size());
+        return true;
+    }
+
 } // namespace Hooks_NetPacket_OnlineFix
 
 
@@ -1933,7 +2050,16 @@ namespace {
 
         case k_EMsgClientGamesPlayed:                 // 742
         case k_EMsgClientGamesPlayedWithDataBlob:     // 5410
-            g_NeedReplaceSend = Hooks_NetPacket_OnlineFix::HandleSend(pBody, cbBody, pHdr, cbHdr);
+            if (Hooks_NetPacket_OnlineFix::HandleSend(pBody, cbBody, pHdr, cbHdr)) {
+                g_NeedReplaceSend = true;
+            }
+            // 排名第二的过滤：改写之后的内容如果再命中家庭共享名单，还要摘掉。
+            // 两个开关互不影响，播报改写没开时这边照样能单独生效。
+            if (Hooks_NetPacket_OnlineFix::FilterFamilyShare(
+                    g_NeedReplaceSend ? g_SendNewBody : pBody,
+                    g_NeedReplaceSend ? g_cbSendNewBody : cbBody, "send")) {
+                g_NeedReplaceSend = true;
+            }
             return;
 
         case k_EMsgClientRichPresenceUpload:           // 7501
@@ -1968,6 +2094,7 @@ namespace {
 
         case HASH_JOB_NotifyRunningApps:
             Hooks_NetPacket_FamilySharing::LogRunningApps(pBody, cbBody);
+            g_NeedReplaceBody = Hooks_NetPacket_FamilySharing::FilterRunningApps(pBody, cbBody);
             return;
 
         case HASH_JOB_GetUserStats:
@@ -2080,8 +2207,8 @@ namespace {
             return;
 
         case k_EMsgClientSharedLibraryStopPlaying:     // 9406
-            // 停玩通知照常交给 Steam 处理，这里只记录内容。
             Hooks_NetPacket_FamilySharing::LogStopPlaying(pBody, cbBody);
+            g_NeedReplaceBody = Hooks_NetPacket_FamilySharing::FilterStopPlaying(pBody, cbBody);
             return;
 
         case k_EMsgClientPersonaState:                 // 766
