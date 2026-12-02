@@ -20,6 +20,13 @@ namespace {
     void* g_pCUser = nullptr;
     PackageInfo* g_pInjectedPackageInfo = nullptr;
 
+    // 首次被问到归属时 Steam 给的原始结果。这个值在假许可注入之前就算好了，
+    // 代表当前登录账号本来就有的许可（自己买的、家庭共享借来的都算）。
+    // 这类游戏本次运行走原生路径，身份不能被票据里的旧值带偏。
+    // 只记第一次的结果：注入生效后 Steam 的判定会变，再记就不是本来面目了。
+    std::unordered_map<AppId_t, bool> g_nativeLicensed;
+    std::mutex g_nativeLicensedMutex;
+
     bool  g_licenseInitialized = false;
     bool  g_licenseRefreshPending = false;
     // 回退自举一次性标志：看门狗线程置位，Steam IPC 线程消费（原子，跨线程）。
@@ -143,6 +150,20 @@ namespace {
             LOG_PACKAGE_DEBUG("CheckAppOwnership: captured CUser {}", g_pCUser);
         }
 
+        // 记下 Steam 是不是真的认识这个 AppId。不能只看 result：这个 hook 自己
+        // 就返回 true，所以 result 对我们来说恒为真，区分不出真假许可。
+        // 可靠的信号是许可的落地情况：要么落在真实包里，要么 Steam 记得许可是谁给的。
+        // 纯假入库两者都是零，说明 Steam 那边压根没有这条许可。
+        {
+            const bool known = pOwn &&
+                (pOwn->ExistInPackageNums > 0 || pOwn->SteamId32 != 0);
+            std::lock_guard<std::mutex> lock(g_nativeLicensedMutex);
+            const auto [it, inserted] = g_nativeLicensed.emplace(appId, known);
+            if (inserted && known) {
+                LOG_PACKAGE_INFO("NativeLicense: AppId={} known to Steam before injection", appId);
+            }
+        }
+
         TryInitFakeLicenseOnce();
 
         // 自举刷新（只一次）：回退场景下这次调用大概率是第一次，
@@ -244,6 +265,12 @@ namespace Hooks_Package {
 
     void RequestRequeryOnce() {
         g_forceRequeryOnce.store(true);
+    }
+
+    bool HadNativeLicense(AppId_t appId) {
+        std::lock_guard<std::mutex> lock(g_nativeLicensedMutex);
+        const auto it = g_nativeLicensed.find(appId);
+        return it != g_nativeLicensed.end() && it->second;
     }
 
     void NotifyLicenseChanged() {

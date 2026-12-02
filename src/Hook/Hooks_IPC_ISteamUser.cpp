@@ -1,11 +1,15 @@
 #include "Hooks_IPC.h"
 #include "Hooks_IPC_ISteamUser.h"
+#include "Hooks_Package.h"
 #include "PendingAPICalls.h"
 #include "Utils/Tickets/AppTicket.h"
 #include "Pipe/PipeManager.h"
 #include "Pipe/Features/DenuvoAuth/DenuvoAuth.h"
 #include "Utils/Logging/Log.h"
 #include "Hooks_Misc.h"
+
+#include <span>
+#include <vector>
 
 namespace {
     using namespace IPCMessages::IClientUser;
@@ -101,10 +105,52 @@ namespace {
                       appId, hAsyncCall);
     }
 
+    // Steam 这次有没有给出加密票。给出来就代表当前账号确实持有该游戏的许可，
+    // 这种情况下响应里已经是可用的票，不需要也不应该由我们替换。
+    bool HasNativeEncryptedTicket(CUtlBuffer* pWrite)
+    {
+        if (!pWrite) return false;
+        GetEncryptedAppTicketResp native{pWrite};
+        return native.ok() && native.returnValue() && native.pcbTicket() > 0;
+    }
+
+    // 把 Steam 原生签发的加密票抄进凭据库。
+    // 这张票里带着 D 加密真正需要的授权信息，正版账号能拿到，纯假入库账号
+    // 拿不到，所以必须趁正版账号运行时存一份，切号后才有得用。
+    void CaptureNativeEncryptedTicket(AppId_t appId, CUtlBuffer* pWrite)
+    {
+        if (!pWrite || appId == k_uAppIdInvalid) return;
+
+        GetEncryptedAppTicketResp native{pWrite};
+        if (!native.ok() || !native.returnValue()) return;
+
+        const uint32_t size = native.pcbTicket();
+        if (size == 0 || size > 4096) return;
+
+        const std::span<const uint8> raw = native.pTicket();
+        if (raw.size() < size) return;
+
+        std::vector<uint8_t> ticket(raw.data(), raw.data() + size);
+        if (AppTicket::WriteEncryptedTicket(appId, ticket)) {
+            LOG_IPC_INFO("CaptureNativeEncryptedTicket: AppId={} stored native eticket ({} bytes)",
+                         appId, ticket.size());
+        }
+    }
+
     // [Post-Handler]: IClientUser::GetEncryptedAppTicket
     void HandlerPost_IClientUser_GetEncryptedAppTicket(CPipeClient* pipe, CUtlBuffer* pRead, CUtlBuffer* pWrite)
     {
         AppId_t appId = Hooks_Misc::ResolveAppId();
+
+        // Steam 自己给出票了，说明当前账号本来就有这个游戏的许可。这张票是切号后
+        // 唯一能用来激活的凭证 —— 纯假入库账号本地根本拿不到，只能趁这时抄一份。
+        // 原样返回，同时存进凭据库；不要拿凭据库里的旧票覆盖，那可能来自别的账号。
+        if (HasNativeEncryptedTicket(pWrite)) {
+            CaptureNativeEncryptedTicket(appId, pWrite);
+            LOG_IPC_DEBUG("GetEncryptedAppTicket: AppId={} native ticket present, keep it", appId);
+            return;
+        }
+
         std::vector<uint8_t> ticket = AppTicket::GetEncryptedTicketFromCredentialStore(appId);
         if (ticket.empty()) {
             LOG_IPC_DEBUG("GetEncryptedAppTicket: AppId={} - no cached eticket, skip", appId);

@@ -30,7 +30,18 @@ namespace {
             } catch (...) {
                 return got;
             }
-            LOG_DECRYPTIONKEY_DEBUG("ConfigStore appticket '{}': ret={}", name, got);
+            // 把票的关键字段打出来：身份、签名偏移、总长。排查票据类问题时
+            // 光看长度分不出是哪一张，身份才是唯一能对上的线索。
+            if (got > 0 && Key && KeySize >= static_cast<uint32>(got) &&
+                static_cast<uint32>(got) >= AppTicket::kAppTicketSteamIdOffset + sizeof(uint64_t)) {
+                uint64_t loggedSid = 0;
+                memcpy(&loggedSid, Key + AppTicket::kAppTicketSteamIdOffset, sizeof(loggedSid));
+                LOG_DECRYPTIONKEY_INFO("ConfigStore appticket '{}': ret={} sid={} (account {})",
+                                       name, got, loggedSid,
+                                       static_cast<uint32_t>(loggedSid & 0xFFFFFFFFull));
+            } else {
+                LOG_DECRYPTIONKEY_DEBUG("ConfigStore appticket '{}': ret={}", name, got);
+            }
 
             // Steam 手里这张票可能属于另一个账号（正版号跑过之后留下的），
             // 而 D 加密会拿票里的身份和当前会话账号比对，不一致就直接拒绝。

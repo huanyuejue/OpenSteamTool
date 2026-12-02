@@ -16,4 +16,8 @@ namespace Hooks_Package {
     // 只生效一次，避免循环。正常路径（自然查询不断）不受影响。
     void RequestRequeryOnce();
 
+    // 当前登录账号本来就有这个游戏的许可（自己买的或家庭共享借来的）。
+    // 取的是假许可注入之前 Steam 算出的原生结果，不受后续篡改和注册表残留影响。
+    bool HadNativeLicense(AppId_t appId);
+
 }

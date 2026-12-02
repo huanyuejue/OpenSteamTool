@@ -1,5 +1,6 @@
 #include "AppTicket.h"
 #include "Hook/Hooks_Decryption.h"
+#include "Hook/Hooks_Package.h"
 #include "OSTPlatform/include/SteamCredentialStore.h"
 #include "Utils/Config/LuaConfig.h"
 #include "Utils/Logging/Log.h"
@@ -470,6 +471,15 @@ namespace AppTicket {
             LOG_DEBUG("GetSpoofSteamID for AppId {}: not in addappid, skip spoofing", appId);
             return 0;
         }
+
+        // 账号本来就有这个游戏的许可时不做伪装，让它按原生路径跑。
+        // 这类游戏 Steam 会自己签票、自己判定归属，一旦改成别人的身份，
+        // 票和身份就对不上，D 加密会直接判票据无效。
+        if (Hooks_Package::HadNativeLicense(appId)) {
+            LOG_DEBUG("GetSpoofSteamID for AppId {}: licensed natively, skip spoofing", appId);
+            return 0;
+        }
+
         const uint64_t credentialSteamID = GetSteamIDFromCredentialStore(appId);
         if (credentialSteamID != 0) {
             return credentialSteamID;
