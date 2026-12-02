@@ -326,42 +326,52 @@ namespace
     // 卸载时清掉，热重载后重新取，避免沿用上一轮的账号。
     std::atomic<uint32_t> g_selfAccountId{0};
 
+    // 当前登录账号的 accountid，取一次存住。界面刷新会反复走到这里，
+    // 账号在进程生命周期内不会变，没必要每次都查注册表。
+    static uint32_t SelfAccountId()
+    {
+        uint32_t selfAccount = g_selfAccountId.load(std::memory_order_relaxed);
+        if (selfAccount != 0) return selfAccount;
+
+        std::wstring universe;
+        if (OSTPlatform::SteamCredentialStore::GetActiveUser(selfAccount, universe) !=
+            OSTPlatform::SteamCredentialStore::Status::Ok)
+        {
+            return 0;
+        }
+        g_selfAccountId.store(selfAccount, std::memory_order_relaxed);
+        return selfAccount;
+    }
+
     HOOK_FUNC(FillInAppOverview, void *, void *pThis, void *pAppOverview, CSteamApp *pApp)
     {
         if (pApp && LuaConfig::HasDepot(pApp->nAppID, false))
         {
-            // 所有者为空身份时，详情页会挂一条"来自家庭库"。假入库的游戏本来就没有
-            // 归属，Steam 填的是 accountid 为 0 的占位值，这里补成当前登录账号。
-            if (pApp->SteamID.GetAccountID() == 0)
+            // 归属要显示成自己。两种情况都得处理：
+            //   假入库的游戏 Steam 填的是 accountid 0 的占位值；
+            //   家庭库里借来的写的是出借人。后一种只要配置里有这个 AppId，
+            //   就说明用户要按自有处理，归属也该跟着改成自己，否则界面一直
+            //   挂着"来自家庭库"，和实际的许可状态对不上。
+            const uint32_t selfAccount = SelfAccountId();
+            if (selfAccount != 0 && pApp->SteamID.GetAccountID() != selfAccount)
             {
-                uint32_t selfAccount = g_selfAccountId.load(std::memory_order_relaxed);
-                if (selfAccount == 0)
-                {
-                    std::wstring universe;
-                    if (OSTPlatform::SteamCredentialStore::GetActiveUser(selfAccount, universe) ==
-                        OSTPlatform::SteamCredentialStore::Status::Ok)
-                        g_selfAccountId.store(selfAccount, std::memory_order_relaxed);
-                    else
-                        selfAccount = 0;
-                }
-
-                if (selfAccount != 0)
-                {
-                    pApp->SteamID.Set(selfAccount, k_EUniversePublic, k_EAccountTypeIndividual);
-                    LOG_STEAMUI_DEBUG("FillInAppOverview: appId={} owner set to self ({})",
-                                      pApp->nAppID, selfAccount);
-                }
+                pApp->SteamID.Set(selfAccount, k_EUniversePublic, k_EAccountTypeIndividual);
+                LOG_STEAMUI_DEBUG("FillInAppOverview: appId={} owner set to self ({})",
+                                  pApp->nAppID, selfAccount);
             }
 
-            // 冷启动时 Steam 还没认这条许可，给 app 的 OwnershipFlags 是空的，
-            // 详情页于是显示成可购买。配置里有这个 AppId 就说明库里有它，
-            // 这里补上自有许可标志，界面才会显示成已拥有。
-            if ((static_cast<uint32>(pApp->OwnershipFlags) & k_EAppOwnershipFlags_OwnsLicense) == 0)
+            // 配置里有这个 AppId，界面上就该按自有展示：补上自有许可标志，
+            // 同时清掉共享位，否则详情页仍会挂一条"来自家庭库"。
+            // 冷启动时 Steam 还没认这条许可，标志是空的，会显示成可购买；
+            // 家庭库里借来的则带着共享位。两种情况都在这里抹平。
+            const uint32_t wanted =
+                (static_cast<uint32>(pApp->OwnershipFlags) | k_EAppOwnershipFlags_OwnsLicense)
+                & ~static_cast<uint32>(k_EAppOwnershipFlags_SharedLicense);
+            if (static_cast<uint32>(pApp->OwnershipFlags) != wanted)
             {
-                pApp->OwnershipFlags = static_cast<EAppOwnershipFlags>(
-                    static_cast<uint32>(pApp->OwnershipFlags) | k_EAppOwnershipFlags_OwnsLicense);
+                pApp->OwnershipFlags = static_cast<EAppOwnershipFlags>(wanted);
                 LOG_STEAMUI_DEBUG("FillInAppOverview: appId={} ownership flags patched to 0x{:X}",
-                                  pApp->nAppID, static_cast<uint32>(pApp->OwnershipFlags));
+                                  pApp->nAppID, wanted);
             }
 
             uint32_t t = LuaConfig::GetPurchaseTime(pApp->nAppID);
