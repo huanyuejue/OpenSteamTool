@@ -3,8 +3,12 @@
 #include "Hooks_Misc.h"
 #include "PendingAPICalls.h"
 #include "Steam/Callback.h"
+#include "Utils/Config/LuaConfig.h"
 #include "Utils/Logging/Log.h"
+#include "Utils/Tickets/AppTicket.h"
 
+#include <algorithm>
+#include <cstring>
 #include <type_traits>
 
 namespace {
@@ -74,8 +78,69 @@ namespace {
         bool (*handler)(CUtlBuffer* pWrite, uint64 hAsyncCall, uint32 cubCallback);
     };
 
+
+    // [Post-Handler]: IClientUtils::GetAPICallResult
+    // Web API 票的异步回调。游戏用 GetAuthTicketForWebApi 拿到的句柄来 pump，
+    // 这里把之前存下的票塞进 m_rgubTicket。
+    bool HandleCallback_GetTicketForWebApiResponse(CUtlBuffer* pWrite, uint64 hAsyncCall, uint32 cubCallback)
+    {
+        if (cubCallback < sizeof(GetTicketForWebApiResponse_t)) {
+            LOG_IPC_WARN("GetTicketForWebApiResponse: buffer too small ({} bytes)",
+                         cubCallback);
+            return false;
+        }
+
+        // 假入库账号下 Steam 不肯签发，句柄是我们自己编的，回调也不会由
+        // 它派发；游戏来 pump 这条时直接按当前运行的 appid 作答。
+        // 先试记录的句柄映射，查不到就退回当前 appid——WebApi 票一次只
+        // 有一张在用，这样兜不会串。
+        std::optional<AppId_t> appId;
+        {
+            auto bytes = GetAPICallResultResp{pWrite, cubCallback}.pCallback();
+            if (bytes.size() >= sizeof(uint32)) {
+                uint32 handle = 0;
+                memcpy(&handle, bytes.data(), sizeof(handle));
+                appId = PendingAPICalls::TakeWebApiTicket(handle);
+            }
+        }
+        if (!appId) {
+            const AppId_t running = Hooks_Misc::ResolveAppId();
+            if (LuaConfig::HasDepot(running, false)) {
+                appId = running;
+                LOG_IPC_DEBUG("GetTicketForWebApiResponse: no handle match, fall back to running appid={}",
+                              running);
+            }
+        }
+        if (!appId) {
+            LOG_IPC_DEBUG("GetTicketForWebApiResponse: cannot resolve appid, skip");
+            return false;
+        }
+
+        const auto ticket = AppTicket::GetAuthSessionTicketFromFile(*appId);
+        if (ticket.empty()) {
+            LOG_IPC_WARN("GetTicketForWebApiResponse: AppId={} ticket file gone", *appId);
+            return false;
+        }
+
+        GetTicketForWebApiResponse_t callback{};
+        // 句柄要和游戏拿去 pump 的那个对上，否则它对不上这次请求。
+        callback.m_hAuthTicket = PendingAPICalls::LastWebApiHandle();
+        callback.m_eResult = k_EResultOK;
+        callback.m_cubTicket = static_cast<int>(ticket.size());
+        memcpy(callback.m_rgubTicket, ticket.data(),
+               std::min<size_t>(ticket.size(), sizeof(callback.m_rgubTicket)));
+
+        if (!WriteAPICallResult(pWrite, cubCallback, callback)) {
+            LOG_IPC_WARN("GetTicketForWebApiResponse: failed to write AppId={}", *appId);
+            return false;
+        }
+        LOG_IPC_INFO("GetTicketForWebApiResponse: AppId={} delivered {} bytes", *appId, ticket.size());
+        return true;
+    }
+
     constexpr APICallResultHandlerEntry kAPICallResultHandlers[] = {
         { EncryptedAppTicketResponse_t::k_iCallback, HandleCallback_EncryptedAppTicketResponse },
+        { GetTicketForWebApiResponse_t::k_iCallback, HandleCallback_GetTicketForWebApiResponse },
     };
 
     // [Post-Handler]: IClientUtils::GetAPICallResult

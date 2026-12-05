@@ -16,6 +16,10 @@ namespace Hooks_Misc {
     // GetAppIDForCurrentPipe.
     AppId_t GetAppIDForCurrentPipeWrap();
 
+    // 抓到的 SteamEngine 指针。假入库账号拿不到 Steam 派发的票据回调，
+    // 只能自己调 SendCallbackToPipe 把回调推进管道，需要这个指针。
+    void* GetSteamEngine();
+
     // Grow a CUtlBuffer to at least 'newCapacity' bytes and set m_Put = newCapacity.
     // Uses CUtlBuffer::EnsureCapacity from steamclient, resolved on first call.
     bool EnsureBufferCapacity(CUtlBuffer* pWrite, uint32 newCapacity,bool updatePut = false);

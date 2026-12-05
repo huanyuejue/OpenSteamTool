@@ -427,6 +427,48 @@ namespace AppTicket {
         return ticket;
     }
 
+
+    std::vector<uint8_t> GetAuthSessionTicketFromFile(AppId_t appId) {
+        // 票放在 <Steam>/opensteamtool/authticket_<appid>.txt，内容是十六进制。
+        // 和配置、日志同目录，用户换票不用重新编译。
+        if (Config::logDir.empty()) {
+            LOG_DEBUG("GetAuthSessionTicketFromFile: log dir unresolved, skip");
+            return {};
+        }
+
+        const std::string path = std::format("{}\\authticket_{}.txt", Config::logDir, appId);
+        std::ifstream in(path, std::ios::binary);
+        if (!in) {
+            LOG_DEBUG("GetAuthSessionTicketFromFile for AppId {}: no file at {}", appId, path);
+            return {};
+        }
+
+        std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+        // 允许文件里带空格、换行和 0x 前缀，直接按十六进制字面量扫
+        std::vector<uint8_t> out;
+        out.reserve(text.size() / 2);
+        int hi = -1;
+        for (char c : text) {
+            int v;
+            if (c >= '0' && c <= '9') v = c - '0';
+            else if (c >= 'a' && c <= 'f') v = c - 'a' + 10;
+            else if (c >= 'A' && c <= 'F') v = c - 'A' + 10;
+            else continue;
+            if (hi < 0) {
+                hi = v;
+            } else {
+                out.push_back(static_cast<uint8_t>((hi << 4) | v));
+                hi = -1;
+            }
+        }
+        if (hi >= 0) out.clear();  // 奇数个半字节，说明文件坏了
+
+        if (!out.empty()) {
+            LOG_INFO("GetAuthSessionTicketFromFile for AppId {}: loaded {} bytes from {}", appId, out.size(), path);
+        }
+        return out;
+    }
+
     bool WriteAppOwnershipTicket(AppId_t appId, const std::vector<uint8_t>& data) {
         // we can't execlude appids here 
         const auto status = OSTPlatform::SteamCredentialStore::WriteAppTicket(appId, data);

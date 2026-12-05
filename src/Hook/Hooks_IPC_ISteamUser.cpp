@@ -1,6 +1,8 @@
 #include "Hooks_IPC.h"
+#include "Hooks_CallBack.h"
 #include "Hooks_IPC_ISteamUser.h"
 #include "Hooks_Package.h"
+#include "Steam/Callback.h"
 #include "PendingAPICalls.h"
 #include "Utils/Tickets/AppTicket.h"
 #include "Pipe/PipeManager.h"
@@ -13,6 +15,10 @@
 
 namespace {
     using namespace IPCMessages::IClientUser;
+
+    // 合成句柄的基址。Steam 自己分配的 HAuthTicket 是小整数递增，
+    // 这里用一个明显不同的高位前缀，避免和真实句柄撞车。
+    constexpr uint32 kSyntheticWebApiHandleBase = 0x7A5E0000;
 
     // [Post-Handler]: IClientUser::GetSteamID
     void HandlerPost_IClientUser_GetSteamID(CPipeClient* pipe,CUtlBuffer* pRead, CUtlBuffer* pWrite)
@@ -165,6 +171,108 @@ namespace {
         LOG_IPC_DEBUG("GetEncryptedAppTicket: AppId={} {}", appId, resp.DebugString());
     }
 
+
+    // [Post-Handler]: IClientUser::GetAuthSessionTicket
+    // 联机认证拿票。正版账号由 Steam 自己签，假入库账号没有许可签不出来，
+    // 所以这里从外部文件读一张预先提取好的票顶上去。
+    // 票是别人账号签发的，能不能用取决于游戏服务端怎么校验，先只做最小验证。
+    void HandlerPost_IClientUser_GetAuthSessionTicket(CPipeClient* pipe, CUtlBuffer* pRead, CUtlBuffer* pWrite)
+    {
+        AppId_t appId = Hooks_Misc::ResolveAppId();
+        if (appId == k_uAppIdInvalid) return;
+
+        // 只在假入库的游戏上动。账号本来就有许可时 Steam 自己签得出来，
+        // 替换成别人的票反而会因为身份对不上被服务端拒绝。
+        if (LuaConfig::HasDepot(appId, false) == false) {
+            LOG_IPC_TRACE("IClientUser::GetAuthSessionTicket: AppId={} not fake-licensed, skip", appId);
+            return;
+        }
+
+        const std::vector<uint8_t> ticket = AppTicket::GetAuthSessionTicketFromFile(appId);
+        if (ticket.empty()) {
+            LOG_IPC_DEBUG("IClientUser::GetAuthSessionTicket: AppId={} no ticket file, keep native", appId);
+            return;
+        }
+
+        GetAuthSessionTicketResp resp{pWrite};
+        if (!resp.ok()) return;
+
+        // 票太长放不下就先扩缓冲，和别的票据接口一个路数
+        const uint32 ticketSize = static_cast<uint32>(ticket.size());
+        const uint32 newCapacity = pWrite->Capacity() + ticketSize;
+        if (!Hooks_Misc::EnsureBufferCapacity(pWrite, newCapacity, true)) {
+            LOG_IPC_DEBUG("IClientUser::GetAuthSessionTicket: AppId={} failed to grow buffer", appId);
+            return;
+        }
+
+        GetAuthSessionTicketResp out{pWrite};
+        if (!out.ok()) return;
+
+        out.set_returnValue(1);
+        out.set_pcbTicket(ticketSize);
+        if (!out.set_pTicket(ticket)) return;
+
+        LOG_IPC_INFO("IClientUser::GetAuthSessionTicket: AppId={} served ticket from file ({} bytes)",
+                     appId, ticketSize);
+    }
+
+
+    // [Post-Handler]: IClientUser::GetAuthTicketForWebApi
+    // 游戏要一张 Web API 会话票。假入库账号自己签不出来，这里先回一个我们自己
+    // 分配的句柄，把 appid 记下来，等游戏来 pump 回调时再把票本体塞过去。
+    // 响应体只有 4 字节句柄——票不走这条同步回复，反汇编确认过。
+    void HandlerPost_IClientUser_GetAuthTicketForWebApi(CPipeClient* pipe, CUtlBuffer* pRead, CUtlBuffer* pWrite)
+    {
+        AppId_t appId = Hooks_Misc::ResolveAppId();
+        if (appId == k_uAppIdInvalid) return;
+
+        if (LuaConfig::HasDepot(appId, false) == false) {
+            LOG_IPC_TRACE("IClientUser::GetAuthTicketForWebApi: AppId={} not fake-licensed, keep native", appId);
+            return;
+        }
+
+        if (AppTicket::GetAuthSessionTicketFromFile(appId).empty()) {
+            LOG_IPC_DEBUG("IClientUser::GetAuthTicketForWebApi: AppId={} no ticket file, keep native", appId);
+            return;
+        }
+
+        GetAuthTicketForWebApiResp resp{pWrite};
+        if (!resp.ok()) return;
+
+        // Steam 对没有许可的账号回句柄 0，等于什么都没给。这时候换一个
+        // 我们自己编的非零句柄写回去，游戏会拿它去 pump 回调，
+        // 那条回调由我们直接作答，不经过 Steam。
+        uint32 handle = resp.returnValue();
+        if (handle == 0) {
+            handle = kSyntheticWebApiHandleBase + appId;
+            resp.set_returnValue(handle);
+            LOG_IPC_INFO("IClientUser::GetAuthTicketForWebApi: AppId={} patched null handle -> 0x{:X}",
+                         appId, handle);
+        } else {
+            LOG_IPC_INFO("IClientUser::GetAuthTicketForWebApi: AppId={} native handle=0x{:X}", appId, handle);
+        }
+        PendingAPICalls::RecordWebApiTicket(handle, appId);
+
+        // 合成句柄等不到 Steam 主动派发回调，票在这里直接推进它自己的管道。
+        // 引擎指针用 SendCallbackToPipe 里观察到的那个，不能自己猜。
+        const auto ticket = AppTicket::GetAuthSessionTicketFromFile(appId);
+        if (ticket.empty() || !pipe) return;
+
+        GetTicketForWebApiResponse_t callback{};
+        callback.m_hAuthTicket = handle;
+        callback.m_eResult = k_EResultOK;
+        callback.m_cubTicket = static_cast<int>(ticket.size());
+        memcpy(callback.m_rgubTicket, ticket.data(),
+               std::min<size_t>(ticket.size(), sizeof(callback.m_rgubTicket)));
+
+        if (Hooks_CallBack::PushCallback(pipe->m_hSteamPipe,
+                                         GetTicketForWebApiResponse_t::k_iCallback,
+                                         &callback, sizeof(callback))) {
+            LOG_IPC_INFO("IClientUser::GetAuthTicketForWebApi: AppId={} pushed {} bytes",
+                         appId, ticket.size());
+        }
+    }
+
 } // namespace
 
 namespace Hooks_IPC_ISteamUser {
@@ -174,6 +282,8 @@ namespace Hooks_IPC_ISteamUser {
             ADD_IPC_POST_HANDLER(IClientUser, GetAppOwnershipTicketExtendedData),
             ADD_IPC_POST_HANDLER(IClientUser, RequestEncryptedAppTicket),
             ADD_IPC_POST_HANDLER(IClientUser, GetEncryptedAppTicket),
+            ADD_IPC_POST_HANDLER(IClientUser, GetAuthSessionTicket),
+            ADD_IPC_POST_HANDLER(IClientUser, GetAuthTicketForWebApi),
         };
         Hooks_IPC::RegisterHandlers(UserEntries);
     }

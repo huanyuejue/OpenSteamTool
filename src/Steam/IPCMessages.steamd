@@ -133,6 +133,19 @@ interface IClientUser {
         out uint32 pcbTicket,
         out bytes  pTicket[pcbTicket]
     );
+
+    // 联机认证用的会话票。Steam 侧按 (pTicket, cbMaxTicket, pcbTicket) 的
+    // 顺序写请求体，响应里回的是票句柄 + 票长 + 票本体。
+    // Web API 票：请求带 identity 字符串，响应只回一个句柄，票本体走异步回调
+    uint32 GetAuthTicketForWebApi(
+        in  uint32 cbMaxTicket
+    );
+
+    uint32 GetAuthSessionTicket(
+        in  uint32 cbMaxTicket,
+        out uint32 pcbTicket,
+        out bytes  pTicket[pcbTicket]
+    );
 }
 
 interface IClientUtils {

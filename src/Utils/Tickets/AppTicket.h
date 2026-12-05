@@ -46,4 +46,8 @@ namespace AppTicket {
 
     // Write authorized SteamID to Steam's local credential store.
     bool WriteSteamID(AppId_t appId, uint64_t steamId);
+
+    // 从外部文件读一张预先生成好的联机会话票，供假入库账号冒充使用。
+    // 文件放在 opensteamtool 目录下，按 AppId 区分，换票直接覆盖即可。
+    std::vector<uint8_t> GetAuthSessionTicketFromFile(AppId_t appId);
 }

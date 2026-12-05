@@ -15,6 +15,24 @@ struct EncryptedAppTicketResponse_t
 };
 
 //-----------------------------------------------------------------------------
+// Purpose: Result from GetAuthTicketForWebApi / GetAuthSessionTicket (async).
+//          Steam 这个版本的实际缓冲是 512，和 SDK 文档里的 2560 不同；
+//          按实测 cubCallback=524 反推出来的（4+4+4+512）。
+//-----------------------------------------------------------------------------
+constexpr int k_iCallbackGetTicketForWebApiResponse = 1270027;
+
+struct GetTicketForWebApiResponse_t
+{
+	enum { k_iCallback = k_iCallbackGetTicketForWebApiResponse };
+
+	HAuthTicket m_hAuthTicket;      // 0x000
+	EResult     m_eResult;          // 0x004
+	int         m_cubTicket;        // 0x008
+	uint8       m_rgubTicket[512];  // 0x00C
+};
+static_assert(sizeof(GetTicketForWebApiResponse_t) == 524);
+
+//-----------------------------------------------------------------------------
 // Purpose: Broadcast when app licenses change (additions / removals / reload).
 //          Sent by CClientAppManager after ProcessPendingLicenseUpdates.
 //-----------------------------------------------------------------------------

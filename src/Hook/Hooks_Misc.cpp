@@ -149,6 +149,11 @@ namespace Hooks_Misc {
         UNHOOK_END();
     }
 
+    void* GetSteamEngine() {
+        if (!CAPTURE_READY(GetAppIDForCurrentPipe)) return nullptr;
+        return g_steamEngine;
+    }
+
     AppId_t GetAppIDForCurrentPipeWrap() {
         if (!CAPTURE_READY(GetAppIDForCurrentPipe)) {
             LOG_MISC_WARN("GetAppIDForCurrentPipeWrap called before capture — returning 0");
