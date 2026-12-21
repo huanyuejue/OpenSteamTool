@@ -201,13 +201,12 @@ add_library(xinput1_4 SHARED
 )
 
 # ---------------------------------------------------------------------------
-# version.dll hijack — 早注隔离专用入口。steam.exe 静态导入 VERSION.dll，
-# 本代理随加载器最先进入进程，能抢在 steamclient64 首载之前架好重定向。
-# 但反作弊会拦 Steam 目录下这个未签名的 version.dll，所以默认禁用：产物直接
-# 带 .disabled 后缀，steam.exe 静态导入时找不到它、回退系统 version.dll，从而
-# 不触发反作弊；需要早注隔离时由工具侧去掉后缀再启用。
+# version.dll hijack — 早注隔离入口，构建已禁用，源码保留备查。
+# 现在 dwmapi 由 steamui.dll / bin\vgui2_s.dll 静态导入，已经能抢在 steamclient64
+# 首载之前进入进程并启用副本隔离；而且反作弊会拦 Steam 目录下这个未签名的
+# version.dll。产物不再输出，需要时取消下面几行的注释即可。
 # ---------------------------------------------------------------------------
-add_library(version SHARED
-    version/version.cpp
-)
-set_target_properties(version PROPERTIES SUFFIX ".dll.disabled")
+# add_library(version SHARED
+#     version/version.cpp
+# )
+# set_target_properties(version PROPERTIES SUFFIX ".dll.disabled")

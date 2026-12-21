@@ -75,11 +75,7 @@ jobs:
 
             解压并将 `dwmapi.dll`、`xinput1_4.dll` 和 `OpenSteamTool.dll` 复制到 Steam 根目录（例如 `C:\Program Files (x86)\Steam`）。
 
-            `dwmapi.dll` 是默认注入入口：由 `bin\vgui2_s.dll` 加载，不会被部分游戏的反作弊系统拦截，可正常游玩（如 EAC/BE 等）；缺点是部分校验 steamclient 的游戏会崩溃（如卡普空的鬼武者/龙信2 等）。
-
-            `version.dll.disabled` 是早注隔离专用入口，默认禁用（保留 `.disabled` 后缀即不加载），需要启用时去掉后缀改名回 `version.dll` 再重启 Steam：作为 steam.exe 静态导入在启动早期加载，具备隔离 steamclient 进行副本 hook 的能力，能解决部分游戏崩溃问题（如卡普空的鬼武者/龙信2 等）；缺点是会被部分游戏的反作弊系统拦截，无法游玩（如 EAC/BE 等）。
-
-            两个入口二选一，不要同时启用。
+            `dwmapi.dll` 是注入入口：被 `steamui.dll` 和 `bin\vgui2_s.dll` 静态导入，在 `steamclient64.dll` 首载之前进入 steam.exe，自动启用 steamclient 副本隔离。
 
             创建 Lua 配置目录（例如 `C:\Program Files (x86)\Steam\config\lua`）并将 Lua 脚本放在那里。**不要**放在 `C:\Program Files (x86)\Steam\config\stplug-in`！
           files: |

@@ -174,9 +174,10 @@ bool InitializeSteamComponents()
     // 还不行才回退原版并大声告警——静默回退等于安静裸奔。
     client_hModule = nullptr;
     // 隔离总开关：只有抢在 steamclient 首载之前进入进程，首载抢劫才有窗口可抢。
-    // 到达时若 steamclient64 已在内存（dwmapi 经 vgui2_s 晚注），继续造副本也换不上，
-    // 看门狗只会空等超时再回退，白拷一份几十 MB 的副本。这种晚注场景直接不造副本、
-    // 不装首载重定向、不起看门狗，全程用原版。
+    // dwmapi 由 steamui.dll 静态导入，正常比 steamclient64 首载先到，隔离照常启用。
+    // 若到达时 steamclient64 已在内存（比如 Steam 改了加载顺序或来晚了），继续造副本
+    // 也换不上，看门狗只会空等超时再回退，白拷一份几十 MB 的副本。这种晚到场景直接
+    // 不造副本、不装首载重定向、不起看门狗，全程用原版。
     const bool diversionEnabled = !g_steamClientMappedAtAttach;
     // 只有"确认最新"或"刚拷成功"的副本才值得信任；拷都拷不出来就别碰旧文件，
     // 直接回退原版（陈旧副本不可信）。
