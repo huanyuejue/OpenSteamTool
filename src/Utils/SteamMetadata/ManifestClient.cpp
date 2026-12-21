@@ -58,7 +58,6 @@ namespace ManifestClient {
 
     static constexpr Provider kProviders[] = {
         Make("20770407",    "https://20770407.xyz/manifest/%llu/%llu",   ParsePlainUint, true),
-        Make("SDM",           "https://steamapi.993499094.xyz/manifest/%llu/%llu", ParsePlainUint, true),
         Make("manifestdex",   "https://manifest.manifestdex.com/%llu",   ParsePlainUint, false,
              L"User-Agent: ManifestDeX/1.0"),
         Make("wudrm",         "http://gmrc.wudrm.com/manifest/%llu",     ParsePlainUint),

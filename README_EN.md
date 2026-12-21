@@ -42,7 +42,7 @@
 - Unlock an unlimited number of unowned games.
 - Unlock all DLCs for unowned games.
 - Support auto load depot decryption keys from Lua config.
-- Support auto manifest download via `20770407` / `opensteamtool` / `steamrun` / `wudrm` / `SDM` upstream APIs (default is `20770407`, automatic failover to the next upstream on failure, toggleable via `failover`), or a custom Lua endpoint (see [Manifest via Lua](#manifest-via-lua)).
+- Support auto manifest download via `20770407` / `opensteamtool` / `steamrun` / `wudrm` upstream APIs (default is `20770407`, automatic failover to the next upstream on failure, toggleable via `failover`), or a custom Lua endpoint (see [Manifest via Lua](#manifest-via-lua)).
 - Support downloading protected games or DLCs that require an access token.
 - Support binding manifest to prevent specific games from being updated.
 
@@ -160,7 +160,7 @@ The file is watched while Steam is running; valid changes are hot-reloaded witho
 level = "info"
 
 [manifest]
-# Upstream API for depot manifest request codes.  Options: "20770407", "opensteamtool", "steamrun", "wudrm", "SDM"
+# Upstream API for depot manifest request codes.  Options: "20770407", "opensteamtool", "steamrun", "wudrm"
 # url only selects the first upstream to try. When failover is enabled and
 # that upstream fails, the rest are tried in table order; a failed upstream
 # is skipped for 60 s. The configured url stays the first choice.
