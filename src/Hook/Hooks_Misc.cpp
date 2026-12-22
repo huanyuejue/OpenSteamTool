@@ -18,7 +18,7 @@ namespace {
     // 那条路依赖 capture 就绪和管道状态，掉一次就再也拿不到值了。
     std::atomic<AppId_t> g_launchedAppId{0};
 
-    // Assumes one game at a time.  Set by SpawnProcess VEH when -onlinefix
+    // Assumes one game at a time.  Set by the SpawnProcess hook when -onlinefix
     // is detected; cleared when a non-onlinefix game launches.
     AppId_t   g_OnlineFixRealAppId;
     // 游戏开始走 SteamNetworkingSockets 之后置位，见 GetAppID 处理器。
@@ -31,12 +31,19 @@ namespace {
     // ── SpawnProcess interception ────────────────────────────────────────────
     // CUser_SpawnProcess(pCUser, pExePath, pCommandLine, pWorkingDir,
     //                    pGameID, ...)
-    // arg1=pCUser, arg2=pExePath, arg3=pCommandLine, arg4=pWorkingDir
-    // arg5=pGameID (CGameID*; low 24 bits = AppId)
-    static void OnSpawnProcessHit(OSTPlatform::Trap::Context& ctx, const VehCommon::Int3Site& /*site*/) {
-        CGameID* pGameID = VehCommon::GetArg<CGameID*>(ctx, 5);
+    // 前四个参数在寄存器：arg1=pCUser, arg2=pExePath, arg3=pCommandLine,
+    // arg4=pWorkingDir；arg5=pGameID (CGameID*; low 24 bits = AppId) 起走栈。
+    // arg6 起还有六个参数要原样转发，少一个后面的栈槽就全错位了。
+    // 这里用普通 inline hook，不再用 INT3 + TF 单步重装：核心若残留
+    // IA32_DEBUGCTL.BTF，TF 的单步会拖到第一条 taken branch 才报，落点在
+    // 分支目标上，重装窗口对不上，异常会漏给 Steam 的崩溃处理器。
+    HOOK_FUNC(SpawnProcess, int,
+              void* pCUser, const char* pExePath, const char* pCommandLine, const char* pWorkingDir,
+              CGameID* pGameID, void* a6, uint32_t a7, uint32_t a8, uint32_t a9,
+              uint32_t a10, void* a11)
+    {
         AppId_t appId = static_cast<AppId_t>(pGameID->AppID(true));
-        const char* cmdLine = VehCommon::GetArg<const char*>(ctx, 3);
+        const char* cmdLine = pCommandLine;
 
         // 每次命中均记录启动参数，用于区分 hook 未触发与启动参数缺失两种情况。
         LOG_MISC_DEBUG("SpawnProcess hit: appid {} cmd=\"{}\"", appId, cmdLine ? cmdLine : "<null>");
@@ -60,6 +67,9 @@ namespace {
             g_OnlineFixRealAppId = 0;
             g_SuppressAppIdFlip = false;
         }
+
+        return oSpawnProcess(pCUser, pExePath, pCommandLine, pWorkingDir, pGameID,
+                             a6, a7, a8, a9, a10, a11);
     }
 
     // ── SteamController_OptedInMask ──────────────────────────────────────────
@@ -130,9 +140,8 @@ namespace Hooks_Misc {
         ARM_CAPTURE_C(GetAppIDForCurrentPipe);
         ARM_CAPTURE_C(GetAppDataFromAppInfo);
 
-        ARM_INT3_C(SpawnProcess, true, &OnSpawnProcessHit, nullptr);
-
         HOOK_BEGIN();
+        INSTALL_HOOK_C(SpawnProcess);
         INSTALL_HOOK_C(BuildSpawnEnvBlock);
         INSTALL_HOOK_C(OptedInMask);
         // INSTALL_HOOK_C(GetOrAddAppData);
@@ -143,6 +152,7 @@ namespace Hooks_Misc {
         // 热重载后要重新记录，避免沿用上一轮启动的 appid。
         g_launchedAppId.store(0, std::memory_order_relaxed);
         UNHOOK_BEGIN();
+        UNINSTALL_HOOK(SpawnProcess);
         UNINSTALL_HOOK(BuildSpawnEnvBlock);
         UNINSTALL_HOOK(OptedInMask);
         // UNINSTALL_HOOK(GetOrAddAppData);

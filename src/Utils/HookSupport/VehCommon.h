@@ -10,21 +10,9 @@
 
 namespace VehCommon {
 
-    // ── x86-64 instruction length cap ────────────────────────────────────────
-    constexpr uint64_t kMaxX64InsnLen = 15;
-
     // ── RIP comparisons ──────────────────────────────────────────────────────
     inline bool IsAt(uint64_t rip, const void* target) {
         return rip == reinterpret_cast<uint64_t>(target);
-    }
-
-    // True if rip is in (target, target + kMaxX64InsnLen], i.e. one
-    // instruction past `target`. Used by the SINGLE_STEP branch to recognize
-    // that the trap was caused by us setting TF after restoring `target`'s
-    // first byte. Independent of the prologue's actual instruction length.
-    inline bool IsPostInt3Step(uint64_t rip, const void* target) {
-        auto base = reinterpret_cast<uint64_t>(target);
-        return rip > base && rip <= base + kMaxX64InsnLen;
     }
 
     // ── x64 fastcall argument access ─────────────────────────────────────────
@@ -53,8 +41,13 @@ namespace VehCommon {
     //                        first call, then disappear.
     //
     //   persistent = true    on hit, restore byte and set TF.  The next
-    //                        SINGLE_STEP exception re-arms the int3.  Typical
-    //                        use: continuous interception that mutates args.
+    //                        SINGLE_STEP exception on that thread re-arms the
+    //                        int3.  Typical use: continuous interception that
+    //                        mutates args.  The single step is claimed through
+    //                        a thread-local pending target, not a RIP range:
+    //                        with a lingering IA32_DEBUGCTL.BTF the step lands
+    //                        at the branch target instead of the next
+    //                        instruction.
     //
     // onHit fires after the byte is restored but before control returns to the
     // original code. It may read/mutate the CPU context (ctx) freely and inspect
