@@ -193,12 +193,15 @@ add_library(dwmapi SHARED
 )
 
 # ---------------------------------------------------------------------------
-# xinput1_4.dll hijack — secondary loader DLL placed alongside Steam.
+# xinput1_4.dll hijack — 备用注入口，构建已禁用，源码保留备查。
+# 它只做两件事：转发 XInput 导出、把 OpenSteamTool 带进 steam.exe。
+# dwmapi 入口已经能在 steamclient64 首载之前进入进程并启用副本隔离，
+# 这个入口不再需要。产物不再输出，需要时取消下面几行的注释即可。
 # ---------------------------------------------------------------------------
-add_library(xinput1_4 SHARED
-    xinput1_4/xinput1_4.cpp
-    xinput1_4/xinput1_4.def
-)
+# add_library(xinput1_4 SHARED
+#     xinput1_4/xinput1_4.cpp
+#     xinput1_4/xinput1_4.def
+# )
 
 # ---------------------------------------------------------------------------
 # version.dll hijack — 早注隔离入口，构建已禁用，源码保留备查。
