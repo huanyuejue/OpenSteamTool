@@ -20,10 +20,10 @@ namespace {
     void* g_pCUser = nullptr;
     PackageInfo* g_pInjectedPackageInfo = nullptr;
 
-    // 首次被问到归属时 Steam 给的原始结果。这个值在假许可注入之前就算好了，
-    // 代表当前登录账号本来就有的许可（自己买的、家庭共享借来的都算）。
+    // 首次见到某个 App 时，在下面改写 pOwn 之前记下 Steam 自己给出的许可状态。
+    // 只看真正的许可位，不能看 SteamId32：日志里出现过 ownsLicense=false 却
+    // SteamId32 非零的条目，身份字段非零不代表当前账号拥有这个游戏。
     // 这类游戏本次运行走原生路径，身份不能被票据里的旧值带偏。
-    // 只记第一次的结果：注入生效后 Steam 的判定会变，再记就不是本来面目了。
     std::unordered_map<AppId_t, bool> g_nativeLicensed;
     std::mutex g_nativeLicensedMutex;
 
@@ -150,17 +150,20 @@ namespace {
             LOG_PACKAGE_DEBUG("CheckAppOwnership: captured CUser {}", g_pCUser);
         }
 
-        // 记下 Steam 是不是真的认识这个 AppId。不能只看 result：这个 hook 自己
-        // 就返回 true，所以 result 对我们来说恒为真，区分不出真假许可。
-        // 可靠的信号是许可的落地情况：要么落在真实包里，要么 Steam 记得许可是谁给的。
-        // 纯假入库两者都是零，说明 Steam 那边压根没有这条许可。
+        // 记下 Steam 是不是真的给了这个 App 许可。不能只看 result：注入完成后
+        // oCheckAppOwnership 也会对假入库返回 true，区分不出真假许可。
+        // 可靠的信号是下面这些许可位；SteamId32 只是身份字段，不能说明拥有。
         {
             const bool known = pOwn &&
-                (pOwn->ExistInPackageNums > 0 || pOwn->SteamId32 != 0);
+                (pOwn->bOwnsLicense || pOwn->bLicensePermanent ||
+                 pOwn->bFamilyShared || pOwn->bBorrowed ||
+                 pOwn->ExistInPackageNums > 0);
             std::lock_guard<std::mutex> lock(g_nativeLicensedMutex);
             const auto [it, inserted] = g_nativeLicensed.emplace(appId, known);
             if (inserted && known) {
-                LOG_PACKAGE_INFO("NativeLicense: AppId={} known to Steam before injection", appId);
+                LOG_PACKAGE_INFO("NativeLicense: AppId={} native license (owns={} permanent={} shared={} borrowed={})",
+                                 appId, pOwn->bOwnsLicense, pOwn->bLicensePermanent,
+                                 pOwn->bFamilyShared, pOwn->bBorrowed);
             }
         }
 

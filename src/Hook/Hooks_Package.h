@@ -17,7 +17,8 @@ namespace Hooks_Package {
     void RequestRequeryOnce();
 
     // 当前登录账号本来就有这个游戏的许可（自己买的或家庭共享借来的）。
-    // 取的是假许可注入之前 Steam 算出的原生结果，不受后续篡改和注册表残留影响。
+    // 取首次 CheckAppOwnership 时 Steam 返回的许可位（在我们的假许可改写之前读取）；
+    // SteamId32 不代表拥有，不能拿来做这个判断。
     bool HadNativeLicense(AppId_t appId);
 
 }
