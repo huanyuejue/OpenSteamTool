@@ -122,7 +122,8 @@ namespace {
         }
 
         // 把这次验证用到的票和身份整套存进凭据库，供切号后直接使用。
-        // 票从 Steam 手上现取，保证三样东西同源：所有权票、加密票、身份。
+        // 票从 Steam 手上现取；身份则用本次实际用于伪装的授权 SteamID，
+        // 不能直接沿用 Steam 缓存票里的 SID，那可能是当前登录账号的。
         void PersistAuthorization(AppId_t appId) const {
             if (appId == k_uAppIdInvalid) {
                 LOG_PIPE_WARN("DenuvoAuth: persist skipped without auth app");
@@ -133,7 +134,7 @@ namespace {
             // 那里可能躺着别的账号留下的遗迹，再存一遍等于把过期数据固化下去。
             // 加密票由 GetEncryptedAppTicket 的原生路径抄进凭据库，这里读回来的
             // 就是本次会话刚签的那张。
-            const std::vector<uint8_t> appTicket = Hooks_Decryption::GetCacheAppOwnershipTicket(appId);
+            std::vector<uint8_t> appTicket = Hooks_Decryption::GetCacheAppOwnershipTicket(appId);
             const std::vector<uint8_t> eTicket = AppTicket::GetEncryptedTicketFromCredentialStore(appId);
 
             // 所有权票必须够长才能读出身份，否则存下来的票和身份对不上，
@@ -149,6 +150,18 @@ namespace {
             if (steamId == 0) {
                 LOG_PIPE_WARN("DenuvoAuth: persist skipped, appticket has no owner appid={}", appId);
                 return;
+            }
+
+            // 游戏取票时 hook 会把返回 buffer 里的 SID 改成 GetSpoofSteamID 的
+            // 授权身份，ConfigStore 里的原始票并没有被改写。落盘前按同一规则
+            // 改写，否则下次启动会把这个当前登录账号的 SID 当成授权身份。
+            const uint64_t authorizedSteamId = AppTicket::GetSpoofSteamID(appId);
+            if (authorizedSteamId != 0 && authorizedSteamId != steamId) {
+                LOG_PIPE_INFO("DenuvoAuth: persist normalized appticket sid {} -> {} appid={}",
+                              steamId, authorizedSteamId, appId);
+                memcpy(appTicket.data() + AppTicket::kAppTicketSteamIdOffset,
+                       &authorizedSteamId, sizeof(authorizedSteamId));
+                steamId = authorizedSteamId;
             }
 
             // 三样各自独立写入，失败的那项只影响下次切号能不能用，不会破坏现有数据。

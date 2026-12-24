@@ -1,6 +1,7 @@
 #include "dllmain.h"
 #include "OSTPlatform/include/Http.h"
 #include "OSTPlatform/include/Numbers.h"
+#include "OSTPlatform/include/SteamCredentialStore.h"
 #include "Utils/Config/LuaConfig.h"
 #include "Utils/SteamMetadata/StatsClient.h"
 #include "Utils/Tickets/AppTicket.h"
@@ -9,6 +10,7 @@
 
 #include <cctype>
 #include <cstdint>
+#include <cstring>
 #include <fstream>
 #include <string>
 #include <unordered_set>
@@ -349,6 +351,15 @@ namespace LuaConfig{
     }
 
     // ── Lua: setAppTicket / setETicket ──────────────────────────
+    static uint64_t SteamIdFromOwnershipTicket(const std::vector<uint8_t>& ticket) {
+        if (ticket.size() < AppTicket::kAppTicketSteamIdOffset + sizeof(uint64_t))
+            return 0;
+
+        uint64_t steamId = 0;
+        memcpy(&steamId, ticket.data() + AppTicket::kAppTicketSteamIdOffset, sizeof(steamId));
+        return steamId;
+    }
+
     static int lua_setAppticket(lua_State* L) {
         int argc = lua_gettop(L);
         if (argc < 2)
@@ -376,6 +387,31 @@ namespace LuaConfig{
             };
             binary.push_back(ParseHexByte(byteStr));
         }
+
+        // 重新导入授权票时，如果当前 SteamID 只是上一次随旧票同步落下来的值，
+        // 要一起改成新票的身份；否则 GetSpoofSteamID 仍会优先拿旧 SteamID，
+        // 新票根本轮不到。手动改过的 SteamID 与旧票对不上，不在这里覆盖。
+        const uint64_t ticketSteamId = SteamIdFromOwnershipTicket(binary);
+        bool syncSteamId = false;
+        if (ticketSteamId != 0) {
+            uint64_t existingSteamId = 0;
+            const auto idStatus = OSTPlatform::SteamCredentialStore::GetSteamId(appId, existingSteamId);
+            if (idStatus == OSTPlatform::SteamCredentialStore::Status::NotFound) {
+                syncSteamId = true;
+            } else {
+                std::vector<uint8_t> oldTicket;
+                if (OSTPlatform::SteamCredentialStore::GetAppTicket(appId, oldTicket) ==
+                        OSTPlatform::SteamCredentialStore::Status::Ok &&
+                    SteamIdFromOwnershipTicket(oldTicket) == existingSteamId) {
+                    syncSteamId = true;
+                }
+            }
+        }
+
+        // 先写 SteamID 再写票：SteamID 写失败时旧票还在，重试还能按旧票 SID
+        // 判定是否同步；反过来先写票失败会丢失旧票这个判定依据。
+        if (syncSteamId && !AppTicket::WriteSteamID(appId, ticketSteamId))
+            return luaL_error(L, "setAppTicket: failed to sync SteamID");
 
         if (!AppTicket::WriteAppOwnershipTicket(appId, binary))
             return luaL_error(L, "setAppTicket: failed to write credential store");
