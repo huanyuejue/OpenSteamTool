@@ -1,11 +1,13 @@
 LIBRARY "dwmapi"
 EXPORTS
     ; Ordinals mirror the system dwmapi.dll so ordinal-based importers still resolve.
-    ; Only public named entry points are exported: in this Steam install only
-    ; bin\vgui2_s.dll imports dwmapi by name (DwmExtendFrameIntoClientArea /
-    ; DwmSetWindowAttribute) and nothing imports by ordinal. The private Dwmp* /
-    ; DwmTetherTextContact (no known signature, unused) and the COM entry points
-    ; (resolved via registry to System32) are intentionally omitted.
+    ; Only public named entry points are exported. Current Steam modules import
+    ; DwmSetWindowAttribute (steamui.dll, bin\vgui2_s.dll),
+    ; DwmExtendFrameIntoClientArea (bin\vgui2_s.dll) and five public entries via
+    ; CEF delay imports; all are covered below and nothing imports by ordinal.
+    ; The private Dwmp* / DwmTetherTextContact (no known signature, unused) and
+    ; the COM entry points (resolved via registry to System32) are intentionally
+    ; omitted.
     DwmAttachMilContent @116
     DwmDefWindowProc @117
     DwmDetachMilContent @118

@@ -115,8 +115,8 @@ La herramienta `extract_tickets` vuelca las cadenas hexadecimales de `AppTicket`
 
 ## Uso
 1. Ejecuta `build.bat` desde la raíz del proyecto para compilarlo.
-2. Copia los archivos generados `dwmapi.dll` y `OpenSteamTool.dll` al directorio raíz de Steam.
-> `dwmapi.dll` es la entrada de inyección: la importan estáticamente `steamui.dll` y `bin\vgui2_s.dll`, entra en steam.exe antes de la primera carga de `steamclient64.dll` y activa automáticamente el aislamiento de steamclient en una copia.
+2. Copia los archivos generados `dwmapi.dll`, `xinput1_4.dll` y `OpenSteamTool.dll` al directorio raíz de Steam.
+> `dwmapi.dll` es la entrada de inyección principal: la importan estáticamente `steamui.dll` y `bin\vgui2_s.dll`, entra en steam.exe antes de la primera carga de `steamclient64.dll` y activa automáticamente el aislamiento de steamclient en una copia. `xinput1_4.dll` es la entrada de respaldo: si la entrada dwmapi no surte efecto, la ruta de carga de XInput de Steam la introduce en steam.exe y reenvía las exportaciones del XInput del sistema. Ambas entradas pueden estar presentes a la vez; `OpenSteamTool.dll` se carga una sola vez.
 3. Crea un directorio para Lua (por ejemplo, C:\steam\config\lua) y coloca allí tus scripts de Lua. La DLL los cargará y ejecutará automáticamente.
 4. Ejemplo de Lua:
 ```lua
@@ -284,9 +284,9 @@ build.bat
 ```
 
 ### Archivos de salida
-- Debug: `build/Debug/OpenSteamTool.dll`, `build/Debug/dwmapi.dll`
+- Debug: `build/Debug/OpenSteamTool.dll`, `build/Debug/dwmapi.dll`, `build/Debug/xinput1_4.dll`
 
-- Release: `build/Release/OpenSteamTool.dll`, `build/Release/dwmapi.dll`
+- Release: `build/Release/OpenSteamTool.dll`, `build/Release/dwmapi.dll`, `build/Release/xinput1_4.dll`
 
 ## Descargo de responsabilidad
 Este proyecto se proporciona únicamente con fines de investigación y educativos. Eres responsable de cumplir con las leyes locales, los términos de servicio de la plataforma y las licencias de software correspondientes.

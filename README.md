@@ -120,8 +120,8 @@
 ## 使用方法
 
 1. 在项目根目录运行 `build.bat` 构建项目
-2. 将生成的 `dwmapi.dll` 和 `OpenSteamTool.dll` 复制到 Steam 根目录
-> `dwmapi.dll` 是注入入口：被 `steamui.dll` 和 `bin\vgui2_s.dll` 静态导入，在 `steamclient64.dll` 首载之前进入 steam.exe，自动启用 steamclient 副本隔离。
+2. 将生成的 `dwmapi.dll`、`xinput1_4.dll` 和 `OpenSteamTool.dll` 复制到 Steam 根目录
+> `dwmapi.dll` 是主注入入口：被 `steamui.dll` 和 `bin\vgui2_s.dll` 静态导入，在 `steamclient64.dll` 首载之前进入 steam.exe，自动启用 steamclient 副本隔离。`xinput1_4.dll` 是备用入口：当 dwmapi 入口未生效时，由 Steam 的 XInput 加载路径带进 steam.exe，并转发系统 XInput 导出。两个入口可以同时放置，`OpenSteamTool.dll` 只会加载一次。
 3. 创建 Lua 目录（例如 `C:\steam\config\lua`）并将 Lua 脚本放在那里。DLL 会自动加载并执行它们
 4. Lua 示例：
 ```lua
@@ -306,8 +306,8 @@ build.bat
 ```
 
 ### 输出
-- Debug：`build/Debug/OpenSteamTool.dll`、`build/Debug/dwmapi.dll`
-- Release：`build/Release/OpenSteamTool.dll`、`build/Release/dwmapi.dll`
+- Debug：`build/Debug/OpenSteamTool.dll`、`build/Debug/dwmapi.dll`、`build/Debug/xinput1_4.dll`
+- Release：`build/Release/OpenSteamTool.dll`、`build/Release/dwmapi.dll`、`build/Release/xinput1_4.dll`
 
 ## 免责声明
 本项目仅供研究和教育目的使用。你负责遵守当地法律、平台服务条款和软件许可证。

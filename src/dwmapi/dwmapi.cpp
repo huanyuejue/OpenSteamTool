@@ -2,11 +2,11 @@
 //
 // 职责与 version.dll 代理一致：把 OpenSteamTool.dll 带进 steam.exe 进程。
 // 差别在加载路径——version 是 steam.exe 的静态导入，随加载器最先进入；
-// dwmapi 走 bin\vgui2_s.dll 的静态导入，Steam 起界面时被连带加载。
+// dwmapi 由 steamui.dll / bin\vgui2_s.dll 静态导入，Steam 起界面时被连带加载。
 //
 // 本模块处在 Steam 的关键加载路径上：导出的每个函数都必须原样转发回系统
-// dwmapi，否则依赖它的模块（vgui2_s 调用 DwmExtendFrameIntoClientArea /
-// DwmSetWindowAttribute）会缺符号、整个模块加载失败，Steam 直接起不来
+// dwmapi，否则依赖它的模块（steamui / vgui2_s 会调用其中的窗口属性接口）
+// 会缺符号、整个模块加载失败，Steam 直接起不来
 // （表现为 VGUI_Setup failed）。
 //
 // 为什么不用 MSVC 的 /EXPORT:名字=DWMAPI.名字 转发器：转发器记录的目标模块名
